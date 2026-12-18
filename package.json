@@ -1,0 +1,8 @@
+{
+  "name": "safesignal",
+  "version": "1.0.0",
+  "description": "Live weather and hazard alerts, served by a tiny Node server.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

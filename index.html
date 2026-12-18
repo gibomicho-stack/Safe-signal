@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SafeSignal</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--ink:#14213d;--paper:#eef2f5;--card:#fff;--line:#c9d3dc;--muted:#51606f;--ok:#1d7a4d;--watch:#8a5a00;--warn:#b3122b;--unk:#46505c}
+@media (prefers-color-scheme:dark){:root{--ink:#e8eef5;--paper:#0f1722;--card:#18232f;--line:#2c3a49;--muted:#9fb0c1}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 16px 40px}
+h1{font-size:26px;margin:0}h2{font-size:19px;margin:0 0 10px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px}
+.muted{color:var(--muted);font-size:15px;margin:0}
+button,input{font:inherit;min-height:46px;border-radius:6px;border:2px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px}
+button{font-weight:700;cursor:pointer}
+input{flex:1;min-width:0}
+:focus-visible{outline:3px solid #ffc700;outline-offset:2px}
+#banner{border-radius:12px;padding:20px;color:#fff;margin-bottom:14px;background:var(--unk)}
+#banner.ok{background:var(--ok)}#banner.watch{background:var(--watch)}#banner.warning{background:var(--warn)}
+#banner h2{font-size:30px;margin:0}#banner p{margin:4px 0 0}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{background:var(--paper);border-radius:8px;padding:12px 6px;text-align:center}
+.tile b{display:block;font-size:24px}.tile span{font-size:14px;color:var(--muted)}
+.alert{border-left:6px solid var(--warn);padding:6px 12px;margin-bottom:10px}
+.alert.m{border-color:var(--watch)}
+.row{display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.results button{display:block;width:100%;text-align:left;margin-bottom:6px}
+ul{margin:0;padding-left:20px}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1>SafeSignal</h1><p class="muted" id="where">Choose a place to monitor.</p></div>
+  <button id="refresh" type="button">Refresh</button>
+</header>
+<div id="banner" role="status" aria-live="polite"><h2>Not monitoring</h2><p>Search a city or use GPS.</p></div>
+<section><h2>Active alerts</h2><div id="alerts"><p class="muted">Nothing checked yet.</p></div></section>
+<section><h2>Now</h2><div class="grid">
+  <div class="tile"><b id="feels">–</b><span>Feels like °C</span></div>
+  <div class="tile"><b id="gusts">–</b><span>Gusts km/h</span></div>
+  <div class="tile"><b id="rain">–</b><span>Rain mm/h</span></div></div></section>
+<section><h2>Data sources</h2><ul id="sources"><li class="muted">None yet.</li></ul></section>
+<section><h2>Location</h2>
+  <div class="row"><input id="q" type="search" placeholder="Search a city" aria-label="City"><button id="search" type="button">Search</button><button id="gps" type="button">Use GPS</button></div>
+  <div class="results" id="results"></div></section>
+<p class="muted">This is a helper, not an official warning system. Always follow instructions from your local authorities and emergency services.</p>
+</main>
+<script>
+(function(){
+  var loc=null, $=function(i){return document.getElementById(i)};
+  try{loc=JSON.parse(localStorage.getItem("ss:loc"))}catch(e){}
+  function esc(s){var d=document.createElement("div");d.textContent=s;return d.innerHTML}
+  function setBanner(cls,h,p){var b=$("banner");b.className=cls;b.innerHTML="<h2>"+esc(h)+"</h2><p>"+esc(p)+"</p>"}
+  async function check(){
+    if(!loc){return}
+    $("where").textContent=loc.name;
+    setBanner("unknown","Checking…","Contacting weather and hazard sources");
+    try{
+      var r=await fetch("/api/status?lat="+loc.lat+"&lon="+loc.lon);
+      var j=await r.json(); if(!r.ok) throw new Error(j.error);
+      var t=new Date(j.checkedAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+      if(j.level==="warning") setBanner("warning","Warning","Official alert in your area. Follow local instructions. Checked "+t);
+      else if(j.level==="watch") setBanner("watch","Be alert","Conditions or alerts need attention. Checked "+t);
+      else if(j.level==="ok") setBanner("ok","No alerts found","Checked "+t+". This is not a guarantee of safety.");
+      else setBanner("unknown","Not monitoring","Weather source unavailable. Try again.");
+      $("alerts").innerHTML=j.alerts.length?j.alerts.map(function(a){return '<div class="alert '+(/Severe|Extreme/.test(a.severity)?"":"m")+'"><b>'+esc(a.title)+'</b><br>'+esc(a.text||"")+'<br><span class="muted">'+esc(a.source)+'</span></div>'}).join(""):'<p>None found.</p>';
+      var n=j.now||{};
+      $("feels").textContent=n.feelsLike!=null?Math.round(n.feelsLike):"–";
+      $("gusts").textContent=n.gusts!=null?Math.round(n.gusts):"–";
+      $("rain").textContent=n.rain!=null?n.rain:"–";
+      $("sources").innerHTML=j.sources.map(function(s){return "<li>"+esc(s.name)+": "+(s.ok?"working":esc(s.note))+"</li>"}).join("");
+    }catch(e){setBanner("unknown","Not monitoring","Could not reach the SafeSignal server or its sources. "+(e.message||""))}
+  }
+  function pick(l){loc=l;try{localStorage.setItem("ss:loc",JSON.stringify(l))}catch(e){}$("results").innerHTML="";check()}
+  $("search").onclick=async function(){
+    var q=$("q").value.trim(); if(!q) return;
+    try{
+      var r=await fetch("/api/geocode?q="+encodeURIComponent(q)); var j=await r.json();
+      $("results").innerHTML=j.length?"":"<p class='muted'>No match. Try another spelling.</p>";
+      j.forEach(function(p){var b=document.createElement("button");b.type="button";b.textContent=p.name;b.onclick=function(){pick(p)};$("results").appendChild(b)});
+    }catch(e){$("results").innerHTML="<p class='muted'>Search failed. Check the server is running.</p>"}
+  };
+  $("q").addEventListener("keydown",function(e){if(e.key==="Enter")$("search").click()});
+  $("gps").onclick=function(){
+    if(!navigator.geolocation){setBanner("unknown","Not monitoring","This browser has no location support. Search a city.");return}
+    navigator.geolocation.getCurrentPosition(function(p){pick({name:"Your location",lat:p.coords.latitude,lon:p.coords.longitude})},
+      function(){setBanner("unknown","Location blocked","Allow location for this site, or search a city.")});
+  };
+  $("refresh").onclick=check;
+  setInterval(check,300000);
+  if(loc) check();
+})();
+</script>
+</body>
+</html>
